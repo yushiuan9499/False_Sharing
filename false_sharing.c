@@ -62,7 +62,7 @@ int get_num_phys_cores()
 
 int *get_thread_siblings(int nphys_cores)
 {
-        int *thread_siblings = malloc(num_phys_cores * sizeof(int));
+        int *thread_siblings = malloc(num_phys_cores * 2 * sizeof(int));
         
         char buf[1024];
         char *str = NULL;
@@ -71,7 +71,7 @@ int *get_thread_siblings(int nphys_cores)
         unsigned int size = 1;
         unsigned short index = 0;
         
-        fptr = popen("grep -H . /sys/devices/system/cpu/cpu*/topology/thread_siblings_list | sort -n -t ':' -k 2 -u | grep -Eo '[0-9],[0-9]+(,[0-9])*'", "r");
+        fptr = popen("grep -H . /sys/devices/system/cpu/cpu*/topology/thread_siblings_list | sort -n -t ':' -k 2 -u | grep -Eo '[0-9]+([,-][0-9])+'", "r");
 
         if(fptr)
         {
@@ -94,7 +94,7 @@ int *get_thread_siblings(int nphys_cores)
 
                 for(int i=0; i<NUM_PHYCORES; i++)
                 {
-                        sscanf(str, "%*d %*c %d", &thread_siblings[index]);
+                        sscanf(str, "%d %*c %d", &thread_siblings[index << 1], &thread_siblings[(index << 1) | 1]);
                         while(*str != '\n')
                                 str++;
                         if(*str == '\n')
@@ -112,7 +112,7 @@ int *get_thread_siblings(int nphys_cores)
         return thread_siblings;
 }
 
-int get_rand_physical_cpu()
+int get_rand_pair_idx()
 {
         return ( (int) ( (double)rand() / ( (double)RAND_MAX + 1) * NUM_PHYCORES ) );
 }
@@ -199,11 +199,12 @@ void init(int argc, char **argv)
 
         if(rand_siblings == 1 || mode == 1 || cpu_ptr == NULL)     
         {
-                //thread i 's sibling is thread t_siblings[i]
+                // 2k & 2k+1 are siblings
                 t_siblings = get_thread_siblings(num_phys_cores);
 
-                int rand_cpu = get_rand_physical_cpu();
-                int sibling_cpu = t_siblings[rand_cpu];
+                int rand_idx = get_rand_pair_idx();
+                int rand_cpu = t_siblings[rand_idx << 1];
+                int sibling_cpu = t_siblings[(rand_idx << 1) | 1];
                 printf("Running with random sibling pair: threads %d and %d\n", rand_cpu, sibling_cpu);
         
                 CPU_SET(rand_cpu, &cpuset);

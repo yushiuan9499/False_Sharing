@@ -28,41 +28,34 @@ static cpu_set_t cpuset;
 static FILE *fptr = NULL;
 static int num_phys_cores = 0;
 static int num_virt_cores = 0;
+static int num_smt_cores = 0;
 static int num_hardware_threads = 0;
-static int smt_enabled;
 static unsigned short rand_siblings = 0;
 static unsigned short mode = 0;
 static int *t_siblings = NULL;
 
 int get_num_phys_cores()
 {
-        fptr = fopen("/sys/devices/system/cpu/smt/active", "r");
+        fptr = popen("grep '^core id' /proc/cpuinfo | sort -u | wc -l", "r");
         int phys_cores = 0;
-        int num_cores = sysconf(_SC_NPROCESSORS_ONLN);
         
         if(fptr)
         {
-                fscanf(fptr, "%i", &smt_enabled);
-
-                if(smt_enabled == 1)
-                        phys_cores = num_cores / 2;     //all desktop CPUs have at most two threads per core
-                else
-                        phys_cores = num_cores;
-
+                fscanf(fptr, "%d", &phys_cores);
                 fclose(fptr);
         }
         else
         {
-                perror("Error trying to read /sys/devices/system/cpu/smt/active\n");
+                perror("Error trying to get the number of physical cpu from /proc/cpuinfo\n");
                 exit(-1);
         }
         return phys_cores;
 }
 
 
-int *get_thread_siblings(int nphys_cores)
+int *get_thread_siblings(int nsmt_cores)
 {
-        int *thread_siblings = malloc(num_phys_cores * 2 * sizeof(int));
+        int *thread_siblings = malloc(nsmt_cores * 2 * sizeof(int));
         
         char buf[1024];
         char *str = NULL;
@@ -92,7 +85,7 @@ int *get_thread_siblings(int nphys_cores)
                 pclose(fptr);
 
 
-                for(int i=0; i<NUM_PHYCORES; i++)
+                for(int i=0; i < nsmt_cores; i++)
                 {
                         sscanf(str, "%d %*c %d", &thread_siblings[index << 1], &thread_siblings[(index << 1) | 1]);
                         while(*str != '\n')
@@ -114,7 +107,7 @@ int *get_thread_siblings(int nphys_cores)
 
 int get_rand_pair_idx()
 {
-        return ( (int) ( (double)rand() / ( (double)RAND_MAX + 1) * NUM_PHYCORES ) );
+        return ( (int) ( (double)rand() / ( (double)RAND_MAX + 1) * num_smt_cores) );
 }
 
 
@@ -187,6 +180,8 @@ void init(int argc, char **argv)
         CPU_ZERO(&cpuset);
         unsigned short *cpu_ptr = parse_args(argc, argv);
         num_phys_cores = get_num_phys_cores();
+        num_virt_cores = sysconf(_SC_NPROCESSORS_ONLN);
+        num_smt_cores = num_virt_cores - num_phys_cores; // All desktop CPUs have at most two threads per core.
         
         if(cpu_ptr != NULL && rand_siblings == 0) //user specified cores
         {
@@ -200,7 +195,7 @@ void init(int argc, char **argv)
         if(rand_siblings == 1 || mode == 1 || cpu_ptr == NULL)     
         {
                 // 2k & 2k+1 are siblings
-                t_siblings = get_thread_siblings(num_phys_cores);
+                t_siblings = get_thread_siblings(num_smt_cores);
 
                 int rand_idx = get_rand_pair_idx();
                 int rand_cpu = t_siblings[rand_idx << 1];
@@ -217,8 +212,9 @@ int main(int argc, char** argv)
 {
         init(argc, argv);        
 
-        printf("%d Physical Cores detected\n2 Hardware Threads per physical core\n",num_phys_cores);
-        if(smt_enabled)
+        printf("%d Physical Cores detected\n",num_phys_cores);
+        printf("%d of Physical Cores have SMT/Hyperthreading enabled\n", num_smt_cores);
+        if(num_smt_cores > 0)
                 printf("Simultaneous MultiThreading/Hyperthreading enabled\n");
         else
                 printf("SMT/Hyperthreading is either not supported or disabled\n");
